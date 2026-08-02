@@ -1,0 +1,1314 @@
+// ============================================================================
+// MULTI-RIVER HAB MONITOR v2.2
+// Harmful Algal Bloom Detection: Ohio · Potomac · Mississippi · Delaware
+// USGS Gauge Asset Integration | Multi-River Focus | QGIS & CSV Export
+// Kaiser & Qu (2024) — Remote Sensing, George Mason University
+//
+// ── USGS DATA WORKFLOW ───────────────────────────────────────────────────────
+// 1. In Colab, run hab_monitor_simplified.ipynb → uploads gauge asset to GEE.
+// 2. Set GEE_PROJECT below to match the gee_project value in your Colab CONFIG.
+// 3. Open this script in GEE — the asset auto-loads on startup for the active
+//    river. Switch rivers and the matching asset auto-loads.
+//
+// The script falls back to USGS NWIS links if no asset is found at the
+// expected path. The textbox is editable if you need a non-default location.
+// ============================================================================
+
+// ────────────────────────────────────────────────────────────────────────────
+// USER CONFIGURATION — set this once
+// ────────────────────────────────────────────────────────────────────────────
+// Your Google Cloud project ID — must match Colab's CONFIG['gee_project'].
+// The script reads gauge data from:
+//   projects/{GEE_PROJECT}/assets/HAB_Monitor/{River}_Gauges
+//
+var GEE_PROJECT = 'ee-yourproject';   // ← edit this
+
+// Auto-derived asset base path. Override only if your assets live somewhere
+// non-standard (e.g. legacy username-based: 'users/YOUR_USERNAME/HAB_Monitor').
+var DEFAULT_ASSET_BASE = 'projects/' + GEE_PROJECT + '/assets/HAB_Monitor';
+// ────────────────────────────────────────────────────────────────────────────
+
+Map.clear();
+Map.setOptions('SATELLITE');
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 1 · RIVER CONFIGURATIONS
+// ─────────────────────────────────────────────────────────────────────────────
+
+var RC = {
+
+  Ohio: {
+    label: 'Ohio', fullName: 'Ohio River',
+    geometry: ee.Geometry.Rectangle([-89.0, 36.9, -79.9, 40.8]),
+    center: {lon: -84.5, lat: 38.5}, zoom: 7,
+    length: 981, states: 'IL · IN · KY · OH · PA · WV',
+    preferSentinel: false, scale: 100,
+    histEvent: {label: '2015 HAB Event (Research)', start: '2015-08-15', end: '2015-09-30'},
+    stations: [
+      {name: 'Pike Island WV',    lon: -80.700, lat: 40.159},
+      {name: 'Point Pleasant WV', lon: -81.897, lat: 38.838},
+      {name: 'Portsmouth OH',     lon: -83.002, lat: 38.731},
+      {name: 'Cincinnati OH',     lon: -84.432, lat: 39.064},
+      {name: 'Louisville KY',     lon: -85.760, lat: 38.250}
+    ],
+    gauges: [
+      {name: 'Ohiopyle PA',      id: '03079000', lon: -79.497, lat: 39.867},
+      {name: 'Pittsburgh PA',    id: '03087500', lon: -80.015, lat: 40.444},
+      {name: 'Wheeling WV',      id: '03112500', lon: -80.722, lat: 40.063},
+      {name: 'Gallipolis OH',    id: '03141500', lon: -82.196, lat: 38.809},
+      {name: 'Kenova WV',        id: '03216500', lon: -82.578, lat: 38.398},
+      {name: 'Covington KY',     id: '03253500', lon: -84.507, lat: 39.095},
+      {name: 'Louisville KY',    id: '03293000', lon: -85.763, lat: 38.265},
+      {name: 'Evansville IN',    id: '03374000', lon: -87.583, lat: 37.968},
+      {name: 'Cairo IL',         id: '03612500', lon: -89.173, lat: 37.001}
+    ],
+    cities: [
+      {name: 'Pittsburgh PA',  lon: -80.00, lat: 40.44, size: 'large'},
+      {name: 'Wheeling WV',    lon: -80.72, lat: 40.06, size: 'medium'},
+      {name: 'Huntington WV',  lon: -82.44, lat: 38.42, size: 'medium'},
+      {name: 'Portsmouth OH',  lon: -82.99, lat: 38.73, size: 'medium'},
+      {name: 'Cincinnati OH',  lon: -84.51, lat: 39.10, size: 'large'},
+      {name: 'Louisville KY',  lon: -85.76, lat: 38.25, size: 'large'},
+      {name: 'Owensboro KY',   lon: -87.11, lat: 37.77, size: 'medium'},
+      {name: 'Evansville IN',  lon: -87.56, lat: 37.97, size: 'medium'},
+      {name: 'Paducah KY',     lon: -88.60, lat: 37.08, size: 'medium'},
+      {name: 'Cairo IL',       lon: -89.18, lat: 37.00, size: 'small'}
+    ]
+  },
+
+  Potomac: {
+    label: 'Potomac', fullName: 'Potomac River',
+    geometry: ee.Geometry.Rectangle([-79.6, 38.0, -76.3, 39.8]),
+    center: {lon: -77.8, lat: 38.9}, zoom: 8,
+    length: 405, states: 'MD · VA · WV · DC',
+    preferSentinel: true, scale: 60,
+    histEvent: null,
+    stations: [
+      {name: 'Harpers Ferry WV',  lon: -77.73, lat: 39.32},
+      {name: 'Point of Rocks MD', lon: -77.54, lat: 39.27},
+      {name: 'Washington DC',     lon: -77.06, lat: 38.89}
+    ],
+    gauges: [
+      {name: 'Paw Paw WV',        id: '01610000', lon: -78.457, lat: 39.534},
+      {name: 'Harpers Ferry WV',  id: '01614500', lon: -77.732, lat: 39.320},
+      {name: 'Point of Rocks MD', id: '01638500', lon: -77.541, lat: 39.273},
+      {name: 'Little Falls MD',   id: '01646500', lon: -77.118, lat: 38.961},
+      {name: 'Chain Bridge DC',   id: '01647600', lon: -77.115, lat: 38.941},
+      {name: 'DC Tidal',          id: '01648000', lon: -77.027, lat: 38.847}
+    ],
+    cities: [
+      {name: 'Cumberland MD',  lon: -78.76, lat: 39.65, size: 'medium'},
+      {name: 'Martinsburg WV', lon: -77.96, lat: 39.46, size: 'medium'},
+      {name: 'Frederick MD',   lon: -77.41, lat: 39.41, size: 'medium'},
+      {name: 'Washington DC',  lon: -77.04, lat: 38.91, size: 'large'},
+      {name: 'Alexandria VA',  lon: -77.05, lat: 38.80, size: 'medium'},
+      {name: 'Indian Head MD', lon: -77.16, lat: 38.60, size: 'small'}
+    ]
+  },
+
+  Mississippi: {
+    label: 'Mississippi', fullName: 'Mississippi River',
+    geometry: ee.Geometry.Rectangle([-93.5, 28.9, -88.8, 45.0]),
+    center: {lon: -90.5, lat: 38.0}, zoom: 6,
+    length: 2340, states: 'MN · WI · IA · IL · MO · TN · AR · MS · LA',
+    preferSentinel: false, scale: 150,
+    histEvent: null,
+    stations: [
+      {name: 'St Louis MO',  lon: -90.19, lat: 38.63},
+      {name: 'Memphis TN',   lon: -90.05, lat: 35.15},
+      {name: 'Vicksburg MS', lon: -90.88, lat: 32.35}
+    ],
+    gauges: [
+      {name: 'St Paul MN',     id: '05331000', lon: -93.097, lat: 44.944},
+      {name: 'Winona MN',      id: '05378500', lon: -91.638, lat: 44.047},
+      {name: 'Clinton IA',     id: '05420500', lon: -90.252, lat: 41.783},
+      {name: 'Grafton IL',     id: '05587455', lon: -90.428, lat: 38.970},
+      {name: 'St Louis MO',    id: '07010000', lon: -90.180, lat: 38.633},
+      {name: 'Chester IL',     id: '07020500', lon: -89.825, lat: 37.915},
+      {name: 'Cairo IL',       id: '07024175', lon: -89.169, lat: 37.004},
+      {name: 'Memphis TN',     id: '07032000', lon: -90.071, lat: 35.139},
+      {name: 'Helena AR',      id: '07077500', lon: -90.578, lat: 34.530},
+      {name: 'Vicksburg MS',   id: '07289000', lon: -90.902, lat: 32.313},
+      {name: 'Natchez MS',     id: '07295100', lon: -91.401, lat: 31.559},
+      {name: 'Baton Rouge LA', id: '07374000', lon: -91.188, lat: 30.448}
+    ],
+    cities: [
+      {name: 'Minneapolis MN',    lon: -93.27, lat: 44.98, size: 'large'},
+      {name: 'St Paul MN',        lon: -93.09, lat: 44.95, size: 'large'},
+      {name: 'La Crosse WI',      lon: -91.25, lat: 43.80, size: 'medium'},
+      {name: 'Dubuque IA',        lon: -90.66, lat: 42.50, size: 'medium'},
+      {name: 'Davenport IA',      lon: -90.58, lat: 41.52, size: 'medium'},
+      {name: 'St Louis MO',       lon: -90.20, lat: 38.63, size: 'large'},
+      {name: 'Cape Girardeau MO', lon: -89.52, lat: 37.31, size: 'medium'},
+      {name: 'Memphis TN',        lon: -90.05, lat: 35.15, size: 'large'},
+      {name: 'Vicksburg MS',      lon: -90.88, lat: 32.35, size: 'medium'},
+      {name: 'Natchez MS',        lon: -91.40, lat: 31.56, size: 'medium'},
+      {name: 'Baton Rouge LA',    lon: -91.19, lat: 30.45, size: 'large'},
+      {name: 'New Orleans LA',    lon: -90.07, lat: 29.95, size: 'large'}
+    ]
+  },
+
+  Delaware: {
+    label: 'Delaware', fullName: 'Delaware River',
+    geometry: ee.Geometry.Rectangle([-75.8, 38.9, -74.6, 42.0]),
+    center: {lon: -75.2, lat: 40.2}, zoom: 8,
+    length: 330, states: 'NY · NJ · PA · DE',
+    preferSentinel: true, scale: 30,
+    histEvent: null,
+    stations: [
+      {name: 'Trenton NJ',      lon: -74.77, lat: 40.22},
+      {name: 'Philadelphia PA', lon: -75.14, lat: 39.95},
+      {name: 'Wilmington DE',   lon: -75.55, lat: 39.74}
+    ],
+    gauges: [
+      {name: 'Callicoon NY',       id: '01427510', lon: -75.058, lat: 41.751},
+      {name: 'Montague NJ',        id: '01438500', lon: -74.794, lat: 41.293},
+      {name: 'Delaware Water Gap', id: '01440000', lon: -75.137, lat: 40.963},
+      {name: 'Belvidere NJ',       id: '01446500', lon: -75.072, lat: 40.825},
+      {name: 'Lambertville NJ',    id: '01455500', lon: -74.939, lat: 40.362},
+      {name: 'Trenton NJ',         id: '01463500', lon: -74.771, lat: 40.220},
+      {name: 'Philadelphia PA',    id: '01474500', lon: -75.139, lat: 39.966},
+      {name: 'Chester PA',         id: '01477050', lon: -75.359, lat: 39.845}
+    ],
+    cities: [
+      {name: 'Port Jervis NY',  lon: -74.69, lat: 41.37, size: 'small'},
+      {name: 'Stroudsburg PA',  lon: -75.20, lat: 40.99, size: 'medium'},
+      {name: 'Easton PA',       lon: -75.19, lat: 40.69, size: 'medium'},
+      {name: 'Trenton NJ',      lon: -74.77, lat: 40.22, size: 'large'},
+      {name: 'Philadelphia PA', lon: -75.16, lat: 39.95, size: 'large'},
+      {name: 'Camden NJ',       lon: -75.12, lat: 39.94, size: 'medium'},
+      {name: 'Wilmington DE',   lon: -75.55, lat: 39.74, size: 'large'}
+    ]
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 2 · MUTABLE STATE
+// ─────────────────────────────────────────────────────────────────────────────
+
+var STATE = {
+  river:              'Ohio',
+  waterMask:          null,
+  bloomImage:         null,
+  bloomStats:         null,
+  bloomDate:          null,
+  bloomSensor:        null,
+  bloomDetected:      false,
+  severity:           'NONE',
+  threshold:          0.015,
+  analysisThreshold:  0.015,
+  activePopup:        null,
+  // Asset integration
+  gaugeAsset:         null,   // loaded FeatureCollection or null
+  assetBasePath:      '',     // e.g. 'users/dougkaiser/HAB_Monitor'
+  assetRiver:         null,   // river key for which asset is currently loaded
+  assetReadingCount:  0
+};
+
+STATE.waterMask = ee.Image('JRC/GSW1_4/GlobalSurfaceWater')
+  .select('occurrence').gt(50).clip(RC.Ohio.geometry);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 3 · IMAGE PROCESSING
+// ─────────────────────────────────────────────────────────────────────────────
+
+function maskLandsat(image) {
+  var qa = image.select('QA_PIXEL');
+  var mask = qa.bitwiseAnd(1 << 3).eq(0)
+    .and(qa.bitwiseAnd(1 << 4).eq(0))
+    .and(qa.bitwiseAnd(1 << 5).eq(0));
+  var optical = image.select('SR_B.').multiply(0.0000275).add(-0.2);
+  return image.addBands(optical, null, true)
+    .updateMask(mask).updateMask(STATE.waterMask);
+}
+
+function maskSentinel(image) {
+  var qa = image.select('QA60');
+  var mask = qa.bitwiseAnd(1 << 10).eq(0).and(qa.bitwiseAnd(1 << 11).eq(0));
+  return image.updateMask(mask).updateMask(STATE.waterMask).divide(10000);
+}
+
+function addFAI(image, sensor) {
+  var nir, red, swir, nW, rW, sW;
+  if (sensor === 'L') {
+    nir = image.select('SR_B5'); red = image.select('SR_B4');
+    swir = image.select('SR_B6'); nW = 865; rW = 655; sW = 1610;
+  } else {
+    nir = image.select('B8'); red = image.select('B4');
+    swir = image.select('B11'); nW = 842; rW = 665; sW = 1610;
+  }
+  return image.addBands(
+    nir.subtract(red.add(swir.subtract(red).multiply((nW - rW) / (sW - rW)))).rename('FAI')
+  );
+}
+
+function addNDCI(image, sensor) {
+  var nir = sensor === 'L' ? image.select('SR_B5') : image.select('B8');
+  var red = sensor === 'L' ? image.select('SR_B4') : image.select('B4');
+  return image.addBands(nir.subtract(red).divide(nir.add(red)).rename('NDCI'));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 4 · UI — CONTROL PANEL
+// ─────────────────────────────────────────────────────────────────────────────
+
+var ctrlPanel = ui.Panel({
+  style: {position: 'top-left', padding: '12px', width: '410px',
+          backgroundColor: 'rgba(255,255,255,0.97)', border: '2px solid #1565C0'}
+});
+
+ctrlPanel.add(ui.Label({
+  value: '🌊 Multi-River HAB Monitor',
+  style: {fontSize: '20px', fontWeight: 'bold', color: '#0D47A1', margin: '0 0 2px 0'}
+}));
+ctrlPanel.add(ui.Label({
+  value: 'Ohio  ·  Potomac  ·  Mississippi  ·  Delaware',
+  style: {fontSize: '12px', color: '#555', fontStyle: 'italic', margin: '0 0 10px 0'}
+}));
+
+// ── GEE Asset Panel ──────────────────────────────────────────────────────────
+// Pre-filled from DEFAULT_ASSET_BASE (set at top of script). Auto-loads on
+// startup and on river switch. Edit textbox to point to a different project.
+
+var assetOuterPanel = ui.Panel({
+  style: {backgroundColor: '#E8F5E9', padding: '8px 10px',
+          margin: '0 0 10px 0', border: '1px solid #A5D6A7'}
+});
+
+assetOuterPanel.add(ui.Label({
+  value: '💾 GEE Asset — USGS Gauge Data',
+  style: {fontWeight: 'bold', fontSize: '12px', color: '#1B5E20', margin: '0 0 5px 0'}
+}));
+assetOuterPanel.add(ui.Label({
+  value: 'Auto-loads on startup. Edit project ID at top of script to change default.',
+  style: {fontSize: '11px', color: '#2E7D32', margin: '0 0 5px 0'}
+}));
+
+var assetPathBox = ui.Textbox({
+  placeholder: 'projects/YOUR_PROJECT/assets/HAB_Monitor',
+  value: DEFAULT_ASSET_BASE,
+  style: {width: '100%', fontSize: '12px'}
+});
+assetOuterPanel.add(assetPathBox);
+
+var assetStatusLabel = ui.Label({
+  value: '⏳ Will auto-load on first river selection...',
+  style: {fontSize: '11px', color: '#555', fontStyle: 'italic',
+          margin: '5px 0 5px 0', whiteSpace: 'pre-wrap'}
+});
+assetOuterPanel.add(assetStatusLabel);
+
+var loadAssetBtn = ui.Button({
+  label: '🔄 Reload Gauge Asset',
+  style: {stretch: 'horizontal', fontSize: '12px', padding: '6px',
+          backgroundColor: '#2E7D32', color: 'white'},
+  onClick: function() { loadGaugeAsset(STATE.river); }
+});
+assetOuterPanel.add(loadAssetBtn);
+ctrlPanel.add(assetOuterPanel);
+
+// ── River Selector ────────────────────────────────────────────────────────────
+
+ctrlPanel.add(ui.Label({
+  value: '🗺️  Select River:',
+  style: {fontWeight: 'bold', fontSize: '13px', margin: '0 0 5px 0'}
+}));
+
+var riverRow = ui.Panel({
+  layout: ui.Panel.Layout.Flow('horizontal'),
+  style: {margin: '0 0 8px 0'}
+});
+var riverBtnRefs = {};
+
+['Ohio', 'Potomac', 'Mississippi', 'Delaware'].forEach(function(key) {
+  var active = (key === 'Ohio');
+  var btn = ui.Button({
+    label: RC[key].label,
+    style: {
+      fontSize: '12px', fontWeight: active ? 'bold' : 'normal',
+      backgroundColor: active ? '#1565C0' : '#E3F2FD',
+      color: active ? 'white' : '#1565C0',
+      margin: '0 3px 0 0', padding: '6px 9px'
+    },
+    onClick: function() { switchRiver(key); }
+  });
+  riverBtnRefs[key] = btn;
+  riverRow.add(btn);
+});
+ctrlPanel.add(riverRow);
+
+// ── River Info ────────────────────────────────────────────────────────────────
+
+var riverInfoPanel = ui.Panel({
+  style: {backgroundColor: '#E3F2FD', padding: '8px 10px',
+          margin: '0 0 10px 0', border: '1px solid #90CAF9'}
+});
+var riverInfoLabel = ui.Label({
+  value: buildRiverInfoText('Ohio'),
+  style: {fontSize: '11px', color: '#0D47A1', whiteSpace: 'pre-wrap'}
+});
+riverInfoPanel.add(riverInfoLabel);
+ctrlPanel.add(riverInfoPanel);
+
+function buildRiverInfoText(key) {
+  var cfg = RC[key];
+  var note = cfg.preferSentinel
+    ? '  ·  Sentinel-2 priority (narrow channel)'
+    : '  ·  Landsat 8/9 + Sentinel-2';
+  return cfg.fullName + '  |  ' + cfg.length + ' mi  |  ' + cfg.states +
+    '\n' + cfg.gauges.length + ' USGS Gauges  ·  ' +
+    cfg.stations.length + ' Monitoring Stations' + note;
+}
+
+// ── Dates ─────────────────────────────────────────────────────────────────────
+
+var now = new Date();
+var todayStr   = now.toISOString().split('T')[0];
+var sevenAgo   = new Date(); sevenAgo.setDate(now.getDate() - 7);
+var sevenAgoStr = sevenAgo.toISOString().split('T')[0];
+
+var datePanel = ui.Panel({
+  style: {backgroundColor: '#F5F5F5', padding: '10px',
+          margin: '0 0 10px 0', border: '1px solid #DDD'}
+});
+datePanel.add(ui.Label({value: '📅 Start Date:', style: {fontWeight: 'bold', fontSize: '13px', margin: '0 0 3px 0'}}));
+var startBox = ui.Textbox({placeholder: 'YYYY-MM-DD', value: sevenAgoStr, style: {width: '100%'}});
+datePanel.add(startBox);
+datePanel.add(ui.Label({value: '📅 End Date:', style: {fontWeight: 'bold', fontSize: '13px', margin: '8px 0 3px 0'}}));
+var endBox = ui.Textbox({placeholder: 'YYYY-MM-DD', value: todayStr, style: {width: '100%'}});
+datePanel.add(endBox);
+ctrlPanel.add(datePanel);
+
+// ── Presets ───────────────────────────────────────────────────────────────────
+
+ctrlPanel.add(ui.Label({value: '⚡ Quick Presets:', style: {fontWeight: 'bold', fontSize: '13px', margin: '0 0 5px 0'}}));
+var pBtn = {stretch: 'horizontal', padding: '6px', fontSize: '12px', margin: '0 0 4px 0'};
+
+ctrlPanel.add(ui.Button({
+  label: '📆 Last 7 Days', style: pBtn,
+  onClick: function() {
+    var n = new Date(), s = new Date(); s.setDate(n.getDate() - 7);
+    startBox.setValue(s.toISOString().split('T')[0]);
+    endBox.setValue(n.toISOString().split('T')[0]);
+    setStatus('✅ Set to last 7 days', 'ok');
+  }
+}));
+ctrlPanel.add(ui.Button({
+  label: '📆 Last 30 Days', style: pBtn,
+  onClick: function() {
+    var n = new Date(), s = new Date(); s.setDate(n.getDate() - 30);
+    startBox.setValue(s.toISOString().split('T')[0]);
+    endBox.setValue(n.toISOString().split('T')[0]);
+    setStatus('✅ Set to last 30 days', 'ok');
+  }
+}));
+ctrlPanel.add(ui.Button({
+  label: '🔬 Historical HAB Event (river-dependent)', style: pBtn,
+  onClick: function() {
+    var cfg = RC[STATE.river];
+    if (cfg.histEvent) {
+      startBox.setValue(cfg.histEvent.start);
+      endBox.setValue(cfg.histEvent.end);
+      setStatus('✅ Set to: ' + cfg.histEvent.label, 'warn');
+    } else {
+      setStatus('ℹ️ No documented HAB event preset for the ' + cfg.fullName, 'info');
+    }
+  }
+}));
+
+// ── Threshold ─────────────────────────────────────────────────────────────────
+
+var threshPanel = ui.Panel({
+  style: {backgroundColor: '#F5F5F5', padding: '10px', margin: '8px 0', border: '1px solid #DDD'}
+});
+threshPanel.add(ui.Label({value: '⚠️ Alert Threshold (FAI):', style: {fontWeight: 'bold', fontSize: '13px', margin: '0 0 4px 0'}}));
+var threshSlider = ui.Slider({min: 0.005, max: 0.030, value: 0.015, step: 0.005, style: {stretch: 'horizontal'}});
+var threshLabel  = ui.Label({value: '0.015 — Moderate', style: {fontSize: '12px', color: '#555', textAlign: 'center'}});
+threshSlider.onChange(function(v) {
+  STATE.threshold = v;
+  var lvl = v >= 0.025 ? 'Severe' : v >= 0.015 ? 'Moderate' : 'Low';
+  threshLabel.setValue(v.toFixed(3) + ' — ' + lvl);
+});
+threshPanel.add(threshSlider);
+threshPanel.add(threshLabel);
+ctrlPanel.add(threshPanel);
+
+// ── Run Button & Status ───────────────────────────────────────────────────────
+
+ctrlPanel.add(ui.Button({
+  label: '🔍  RUN ANALYSIS',
+  style: {stretch: 'horizontal', backgroundColor: '#1565C0', color: 'white',
+          fontWeight: 'bold', fontSize: '15px', padding: '12px', margin: '8px 0 6px 0'},
+  onClick: runAnalysis
+}));
+
+var statusLabel = ui.Label({
+  value: '✅ Ready — select a river and click Run Analysis.',
+  style: {fontSize: '12px', color: '#2E7D32', padding: '8px',
+          backgroundColor: '#E8F5E9', border: '1px solid #4CAF50',
+          whiteSpace: 'pre-wrap', margin: '0 0 10px 0', fontWeight: 'bold'}
+});
+ctrlPanel.add(statusLabel);
+
+// ── Export Panel ──────────────────────────────────────────────────────────────
+
+var exportPanel = ui.Panel({
+  style: {backgroundColor: '#FFF8E1', padding: '10px',
+          border: '2px solid #FFB300', margin: '0', shown: false}
+});
+exportPanel.add(ui.Label({
+  value: '📦 Export Results',
+  style: {fontWeight: 'bold', fontSize: '14px', color: '#E65100', margin: '0 0 4px 0'}
+}));
+exportPanel.add(ui.Label({
+  value: 'Exports queue in the Tasks tab. Files go to Drive → HAB_Monitor_Exports/',
+  style: {fontSize: '11px', color: '#5D4037', margin: '0 0 8px 0'}
+}));
+exportPanel.add(ui.Button({
+  label: '🗺️  Export for QGIS — 4× GeoJSON',
+  style: {stretch: 'horizontal', fontSize: '12px', margin: '0 0 5px 0',
+          backgroundColor: '#388E3C', color: 'white'},
+  onClick: exportForQGIS
+}));
+exportPanel.add(ui.Button({
+  label: '📊  Export Report — CSV (opens in Excel)',
+  style: {stretch: 'horizontal', fontSize: '12px', backgroundColor: '#1976D2', color: 'white'},
+  onClick: exportCSV
+}));
+ctrlPanel.add(exportPanel);
+
+Map.add(ctrlPanel);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 5 · STATUS HELPER
+// ─────────────────────────────────────────────────────────────────────────────
+
+function setStatus(msg, type) {
+  var S = {
+    ok:    {c: '#2E7D32', bg: '#E8F5E9', b: '#4CAF50'},
+    warn:  {c: '#E65100', bg: '#FFF3E0', b: '#FF9800'},
+    error: {c: '#B71C1C', bg: '#FFEBEE', b: '#F44336'},
+    info:  {c: '#0D47A1', bg: '#E3F2FD', b: '#2196F3'},
+    bloom: {c: 'white',   bg: '#C62828', b: '#B71C1C'}
+  };
+  var s = S[type] || S.ok;
+  statusLabel.setValue(msg);
+  statusLabel.style().set({color: s.c, backgroundColor: s.bg, border: '2px solid ' + s.b});
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 6 · ASSET LOADING
+// ─────────────────────────────────────────────────────────────────────────────
+
+function loadGaugeAsset(riverKey) {
+  var basePath = assetPathBox.getValue().trim();
+  if (!basePath) {
+    assetStatusLabel.setValue('⚠️ Enter an asset base path first.');
+    assetStatusLabel.style().set({color: '#E65100'});
+    return;
+  }
+
+  var assetId = basePath + '/' + riverKey + '_Gauges';
+  assetStatusLabel.setValue('🔄 Loading ' + assetId + '...');
+  assetStatusLabel.style().set({color: '#0D47A1'});
+
+  var candidate = ee.FeatureCollection(assetId);
+
+  // Probe the asset by reading its size — evaluate() catches load errors
+  candidate.size().evaluate(function(size, err) {
+    if (err || size === 0) {
+      STATE.gaugeAsset = null;
+      STATE.assetRiver = null;
+      STATE.assetBasePath = basePath;
+      assetStatusLabel.setValue(
+        '⚠️ Asset not found or empty:\n' + assetId + '\n' +
+        'Run usgs_gauge_data.py to upload data for this river.'
+      );
+      assetStatusLabel.style().set({color: '#B71C1C'});
+      print('⚠️ Asset not found: ' + assetId);
+      return;
+    }
+
+    STATE.gaugeAsset        = candidate;
+    STATE.assetRiver        = riverKey;
+    STATE.assetBasePath     = basePath;
+    STATE.assetReadingCount = size;
+
+    assetStatusLabel.setValue(
+      '✅ Loaded: ' + RC[riverKey].fullName + '\n' +
+      size + ' gauge readings | path: ' + assetId
+    );
+    assetStatusLabel.style().set({color: '#1B5E20'});
+
+    // Show date range of loaded asset
+    candidate.aggregate_array('date').distinct().sort().evaluate(function(dates) {
+      if (dates && dates.length > 0) {
+        assetStatusLabel.setValue(
+          '✅ ' + RC[riverKey].fullName + ' asset loaded\n' +
+          size + ' readings  |  ' + dates[0] + ' → ' + dates[dates.length - 1]
+        );
+      }
+    });
+
+    setStatus('✅ USGS asset loaded for ' + RC[riverKey].fullName + ' — ' + size + ' readings.', 'ok');
+    print('✅ Asset loaded: ' + assetId + '  (' + size + ' features)');
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 7 · MAP LAYER HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+
+function makePointFC(items, extraProps) {
+  return ee.FeatureCollection(items.map(function(item) {
+    var props = {name: item.name};
+    if (extraProps) {
+      Object.keys(extraProps).forEach(function(k) { props[k] = extraProps[k]; });
+    }
+    return ee.Feature(ee.Geometry.Point([item.lon, item.lat]), props);
+  }));
+}
+
+function addGaugeLayers(cfg) {
+  Map.addLayer(
+    makePointFC(cfg.gauges, {type: 'usgs_gauge', river: cfg.fullName})
+      .style({color: '00BCD4', pointSize: 9, pointShape: 'diamond', width: 2}),
+    {}, '💧 USGS Gauges — ' + cfg.label, true
+  );
+}
+
+function addStationLayers(cfg) {
+  Map.addLayer(
+    makePointFC(cfg.stations, {type: 'monitoring_station', river: cfg.fullName})
+      .style({color: 'FFFFFF', pointSize: 7, pointShape: 'circle', width: 2}),
+    {}, '⬜ Monitoring Stations — ' + cfg.label, true
+  );
+}
+
+function addCityLayers(cfg) {
+  var large  = cfg.cities.filter(function(c) { return c.size === 'large'; });
+  var medium = cfg.cities.filter(function(c) { return c.size === 'medium'; });
+  var small  = cfg.cities.filter(function(c) { return c.size === 'small'; });
+  if (large.length)
+    Map.addLayer(makePointFC(large, {}).style({color: 'FF1744', pointSize: 10, width: 3}), {}, '🔴 Major Cities', true);
+  if (medium.length)
+    Map.addLayer(makePointFC(medium, {}).style({color: 'FF6D00', pointSize: 7, width: 2}), {}, '🟠 Medium Cities', true);
+  if (small.length)
+    Map.addLayer(makePointFC(small, {}).style({color: 'FFEA00', pointSize: 5, width: 1}), {}, '🟡 Small Cities', false);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 8 · RIVER SWITCHER
+// ─────────────────────────────────────────────────────────────────────────────
+
+function switchRiver(key) {
+  STATE.river         = key;
+  STATE.bloomImage    = null;
+  STATE.bloomStats    = null;
+  STATE.bloomDetected = false;
+  STATE.severity      = 'NONE';
+  // Clear asset if it was for a different river
+  if (STATE.assetRiver && STATE.assetRiver !== key) {
+    STATE.gaugeAsset = null;
+    STATE.assetRiver = null;
+    assetStatusLabel.setValue(
+      '○ No asset loaded for ' + RC[key].fullName + '.\n' +
+      'Click "Load Gauge Asset" to load data for this river.'
+    );
+    assetStatusLabel.style().set({color: '#555'});
+  }
+
+  var cfg = RC[key];
+  STATE.waterMask = ee.Image('JRC/GSW1_4/GlobalSurfaceWater')
+    .select('occurrence').gt(50).clip(cfg.geometry);
+
+  Map.layers().reset([]);
+  Map.setCenter(cfg.center.lon, cfg.center.lat, cfg.zoom);
+
+  Object.keys(riverBtnRefs).forEach(function(k) {
+    var a = (k === key);
+    riverBtnRefs[k].style().set({
+      backgroundColor: a ? '#1565C0' : '#E3F2FD',
+      color:           a ? 'white'   : '#1565C0',
+      fontWeight:      a ? 'bold'    : 'normal'
+    });
+  });
+
+  riverInfoLabel.setValue(buildRiverInfoText(key));
+  if (STATE.activePopup) { Map.remove(STATE.activePopup); STATE.activePopup = null; }
+
+  addGaugeLayers(cfg);
+  addStationLayers(cfg);
+  addCityLayers(cfg);
+  if (!legendAdded) addLegend();
+
+  exportPanel.style().set({shown: false});
+  setStatus(
+    '✅ ' + cfg.fullName + ' — ' + cfg.gauges.length + ' USGS gauges loaded.\n' +
+    'Click 💧 on map for gauge data.',
+    'ok'
+  );
+
+  // Auto-load asset for this river if base path is already set
+  var basePath = assetPathBox.getValue().trim();
+  if (basePath) loadGaugeAsset(key);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 9 · MAP CLICK — GAUGE & STATION POPUPS
+// ─────────────────────────────────────────────────────────────────────────────
+
+var PROX = 0.28;
+
+Map.onClick(function(coords) {
+  if (STATE.activePopup) { Map.remove(STATE.activePopup); STATE.activePopup = null; }
+
+  var cfg = RC[STATE.river];
+  var hitGauge = null, minD = PROX;
+  cfg.gauges.forEach(function(g) {
+    var d = Math.sqrt(Math.pow(coords.lon - g.lon, 2) + Math.pow(coords.lat - g.lat, 2));
+    if (d < minD) { minD = d; hitGauge = g; }
+  });
+  if (hitGauge) { showGaugePopup(hitGauge, cfg); return; }
+
+  var hitStation = null; minD = PROX;
+  cfg.stations.forEach(function(s) {
+    var d = Math.sqrt(Math.pow(coords.lon - s.lon, 2) + Math.pow(coords.lat - s.lat, 2));
+    if (d < minD) { minD = d; hitStation = s; }
+  });
+  if (hitStation) { showStationPopup(hitStation, cfg); }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 10 · GAUGE POPUP
+// Displays real discharge/stage values if an asset is loaded,
+// otherwise falls back to clickable USGS NWIS links.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function showGaugePopup(gauge, cfg) {
+  var nwisBase  = 'https://waterdata.usgs.gov/nwis/uv?site_no=';
+  var graphBase = 'https://waterdata.usgs.gov/nwis/uv?cb_00060=on&cb_00065=on&format=gif_default&site_no=';
+
+  var popup = ui.Panel({
+    style: {position: 'bottom-left', width: '340px', padding: '0',
+            backgroundColor: 'white', border: '2px solid #00BCD4'}
+  });
+  popup.add(ui.Label({
+    value: '💧  USGS GAUGE',
+    style: {fontSize: '13px', fontWeight: 'bold', color: 'white',
+            backgroundColor: '#006064', padding: '10px', margin: '0',
+            stretch: 'horizontal', textAlign: 'center'}
+  }));
+
+  var body = ui.Panel({style: {padding: '12px'}});
+  body.add(ui.Label({value: gauge.name, style: {fontSize: '15px', fontWeight: 'bold', margin: '0 0 2px 0'}}));
+  body.add(ui.Label({value: cfg.fullName, style: {fontSize: '12px', color: '#444', margin: '0 0 2px 0'}}));
+  body.add(ui.Label({
+    value: 'USGS Site: ' + gauge.id,
+    style: {fontSize: '12px', fontFamily: 'monospace', color: '#222', margin: '0 0 8px 0'}
+  }));
+
+  // ── Asset data section ────────────────────────────────────────────────────
+  if (STATE.gaugeAsset && STATE.assetRiver === STATE.river) {
+    var dataHeader = ui.Label({
+      value: '📊 LOADED GAUGE READINGS',
+      style: {fontSize: '12px', fontWeight: 'bold', color: 'white',
+              backgroundColor: '#00838F', padding: '5px 8px',
+              margin: '0 0 4px 0', stretch: 'horizontal'}
+    });
+    body.add(dataHeader);
+
+    var dataContainer = ui.Panel({style: {padding: '0'}});
+    var loadingLabel = ui.Label({
+      value: '  Loading readings...',
+      style: {fontSize: '11px', color: '#888', fontStyle: 'italic'}
+    });
+    dataContainer.add(loadingLabel);
+    body.add(dataContainer);
+
+    // Fetch the 10 most recent readings for this gauge from the asset
+    STATE.gaugeAsset
+      .filter(ee.Filter.eq('site_id', gauge.id))
+      .sort('date', false)
+      .limit(10)
+      .evaluate(function(fc) {
+        dataContainer.clear();
+        if (!fc || !fc.features || fc.features.length === 0) {
+          dataContainer.add(ui.Label({
+            value: '  No readings in loaded asset for this gauge.\n' +
+                   '  Re-run usgs_gauge_data.py with a wider date range.',
+            style: {fontSize: '11px', color: '#888', whiteSpace: 'pre-wrap'}
+          }));
+          return;
+        }
+
+        // Column header
+        dataContainer.add(ui.Label({
+          value: 'Date            Discharge    Stage',
+          style: {fontSize: '11px', fontFamily: 'monospace', fontWeight: 'bold',
+                  color: '#006064', backgroundColor: '#E0F7FA',
+                  padding: '3px 6px', margin: '0 0 2px 0', stretch: 'horizontal'}
+        }));
+
+        fc.features.forEach(function(f) {
+          var p   = f.properties;
+          var q   = p.discharge_cfs !== undefined ? Math.round(p.discharge_cfs).toLocaleString() + ' cfs' : '—';
+          var s   = p.stage_ft      !== undefined ? p.stage_ft.toFixed(2)      + ' ft'  : '—';
+          var tmp = p.water_temp_c  !== undefined ? '  ' + p.water_temp_c.toFixed(1) + '°C' : '';
+          var line = p.date + '   ' +
+            ('        ' + q).slice(-12) + '  ' +
+            ('     ' + s).slice(-8) + tmp;
+
+          dataContainer.add(ui.Label({
+            value: line,
+            style: {fontSize: '11px', fontFamily: 'monospace',
+                    backgroundColor: '#FAFAFA', padding: '2px 6px',
+                    margin: '0 0 2px 0', stretch: 'horizontal'}
+          }));
+        });
+
+        dataContainer.add(ui.Label({
+          value: 'Showing ' + fc.features.length + ' most recent readings from GEE asset.',
+          style: {fontSize: '10px', color: '#888', fontStyle: 'italic', margin: '3px 0 0 0'}
+        }));
+      });
+
+  } else {
+    // No asset loaded — show informational note
+    body.add(ui.Label({
+      value: '○ No gauge data asset loaded.\n' +
+             'Enter asset path above and click Load for real values.',
+      style: {fontSize: '11px', color: '#555', fontStyle: 'italic',
+              whiteSpace: 'pre-wrap', margin: '0 0 8px 0'}
+    }));
+  }
+
+  // ── NWIS links (always shown) ─────────────────────────────────────────────
+  body.add(ui.Label({
+    value: 'USGS NWIS LINKS',
+    style: {fontSize: '11px', fontWeight: 'bold', color: '#006064',
+            margin: '10px 0 4px 0'}
+  }));
+  body.add(ui.Label({
+    value: '📊  Real-Time Streamflow & Stage →',
+    style: {fontSize: '12px', color: '#006064', margin: '2px 0'},
+    targetUrl: nwisBase + gauge.id
+  }));
+  body.add(ui.Label({
+    value: '📈  Discharge Hydrograph →',
+    style: {fontSize: '12px', color: '#006064', margin: '2px 0'},
+    targetUrl: graphBase + gauge.id
+  }));
+  body.add(ui.Label({
+    value: '🗺️  USGS WaterWatch Map →',
+    style: {fontSize: '12px', color: '#006064', margin: '2px 0 10px 0'},
+    targetUrl: 'https://waterwatch.usgs.gov/?id=ww_current'
+  }));
+
+  body.add(ui.Button({
+    label: '✕ Close',
+    style: {stretch: 'horizontal', fontSize: '12px', backgroundColor: '#ECEFF1'},
+    onClick: function() { Map.remove(popup); STATE.activePopup = null; }
+  }));
+
+  popup.add(body);
+  Map.add(popup);
+  STATE.activePopup = popup;
+}
+
+function showStationPopup(station, cfg) {
+  var popup = ui.Panel({
+    style: {position: 'bottom-left', width: '280px', padding: '0',
+            backgroundColor: 'white', border: '2px solid #90A4AE'}
+  });
+  popup.add(ui.Label({
+    value: '⬜  MONITORING STATION',
+    style: {fontSize: '13px', fontWeight: 'bold', color: 'white',
+            backgroundColor: '#546E7A', padding: '10px', margin: '0',
+            stretch: 'horizontal', textAlign: 'center'}
+  }));
+  var body = ui.Panel({style: {padding: '12px'}});
+  body.add(ui.Label({value: station.name, style: {fontSize: '15px', fontWeight: 'bold', margin: '0 0 3px 0'}}));
+  body.add(ui.Label({value: cfg.fullName + ' Monitoring Station', style: {fontSize: '12px', color: '#555'}}));
+  body.add(ui.Button({
+    label: '✕ Close',
+    style: {stretch: 'horizontal', fontSize: '12px', margin: '10px 0 0 0', backgroundColor: '#ECEFF1'},
+    onClick: function() { Map.remove(popup); STATE.activePopup = null; }
+  }));
+  popup.add(body);
+  Map.add(popup);
+  STATE.activePopup = popup;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 11 · ANALYSIS
+// ─────────────────────────────────────────────────────────────────────────────
+
+function runAnalysis() {
+  var start = startBox.getValue();
+  var end   = endBox.getValue();
+  var cfg   = RC[STATE.river];
+
+  if (!start || !end || start.length !== 10 || end.length !== 10) {
+    setStatus('❌ Invalid dates — use YYYY-MM-DD format.', 'error');
+    return;
+  }
+
+  STATE.analysisThreshold = STATE.threshold;
+  setStatus('🔄 Loading imagery for ' + cfg.fullName + '...', 'info');
+  exportPanel.style().set({shown: false});
+  if (STATE.activePopup) { Map.remove(STATE.activePopup); STATE.activePopup = null; }
+  Map.layers().reset([]);
+
+  STATE.waterMask = ee.Image('JRC/GSW1_4/GlobalSurfaceWater')
+    .select('occurrence').gt(50).clip(cfg.geometry);
+
+  var cloudPct = 40;
+
+  var l8 = ee.ImageCollection('LANDSAT/LC08/C02/T1_L2')
+    .filterDate(start, end).filterBounds(cfg.geometry)
+    .filter(ee.Filter.lt('CLOUD_COVER', cloudPct))
+    .map(maskLandsat)
+    .map(function(i) { return addFAI(addNDCI(i, 'L'), 'L'); })
+    .map(function(i) { return i.set('sensor', 'Landsat 8'); });
+
+  var l9 = ee.ImageCollection('LANDSAT/LC09/C02/T1_L2')
+    .filterDate(start, end).filterBounds(cfg.geometry)
+    .filter(ee.Filter.lt('CLOUD_COVER', cloudPct))
+    .map(maskLandsat)
+    .map(function(i) { return addFAI(addNDCI(i, 'L'), 'L'); })
+    .map(function(i) { return i.set('sensor', 'Landsat 9'); });
+
+  var s2 = ee.ImageCollection('COPERNICUS/S2_SR_HARMONIZED')
+    .filterDate(start, end).filterBounds(cfg.geometry)
+    .filter(ee.Filter.lt('CLOUDY_PIXEL_PERCENTAGE', cloudPct))
+    .map(maskSentinel)
+    .map(function(i) { return addFAI(addNDCI(i, 'S'), 'S'); })
+    .map(function(i) { return i.set('sensor', 'Sentinel-2'); });
+
+  var combined = cfg.preferSentinel
+    ? s2.merge(l8).merge(l9).sort('system:time_start', false)
+    : l8.merge(l9).merge(s2).sort('system:time_start', false);
+
+  combined.size().evaluate(function(count) {
+    if (count === 0) {
+      setStatus('❌ No cloud-free images found for ' + cfg.fullName + '.\nTry widening the date range.', 'error');
+      return;
+    }
+
+    setStatus('🔄 Analyzing ' + count + ' image(s)...', 'info');
+    var latest     = ee.Image(combined.first());
+    var sensorProp = latest.get('sensor');
+    var dateProp   = ee.Date(latest.get('system:time_start')).format('YYYY-MM-dd');
+
+    var stats = latest.select(['FAI', 'NDCI']).reduceRegion({
+      reducer: ee.Reducer.mean()
+        .combine(ee.Reducer.max(), '', true)
+        .combine(ee.Reducer.min(), '', true),
+      geometry:   cfg.geometry,
+      scale:      cfg.scale,
+      maxPixels:  1e9,
+      bestEffort: true
+    });
+
+    stats.evaluate(function(sv) {
+      var faiMean = sv.FAI_mean || 0;
+      var faiMax  = sv.FAI_max  || 0;
+      var thresh  = STATE.analysisThreshold;
+
+      STATE.bloomDetected = faiMean > thresh;
+      STATE.severity = 'NONE';
+      if      (faiMax  > 0.025)  STATE.severity = 'SEVERE';
+      else if (faiMax  > 0.015)  STATE.severity = 'HIGH';
+      else if (faiMean > thresh) STATE.severity = 'MODERATE';
+      else if (faiMean > 0.008)  STATE.severity = 'LOW';
+
+      STATE.bloomStats = sv;
+      STATE.bloomImage = latest;
+
+      ee.List([sensorProp, dateProp]).evaluate(function(res) {
+        STATE.bloomSensor = res[0];
+        STATE.bloomDate   = res[1];
+
+        if (STATE.bloomDetected) {
+          setStatus('⚠️ BLOOM DETECTED — Severity: ' + STATE.severity + '\n' +
+                    cfg.fullName + '  |  ' + STATE.bloomDate, 'bloom');
+        } else {
+          setStatus('✅ No significant bloom detected.\n' +
+                    cfg.fullName + '  |  ' + STATE.bloomDate, 'ok');
+        }
+
+        visualizeBloom(latest, cfg);
+        showResultsPopup(cfg);
+        exportPanel.style().set({shown: true});
+      });
+    });
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 12 · VISUALIZATION
+// ─────────────────────────────────────────────────────────────────────────────
+
+function visualizeBloom(image, cfg) {
+  var faiVis  = {min: 0, max: 0.05, palette: ['000080','0000FF','00FFFF','FFFF00','FF0000','800000']};
+  var ndciVis = {min: -0.1, max: 0.3, palette: ['000080','0000FF','00FF00','FFFF00','FF0000']};
+
+  var fai = image.select('FAI');
+  var bloomClass = ee.Image(0)
+    .where(fai.gt(0.010), 1).where(fai.gt(0.015), 2).where(fai.gt(0.025), 3);
+  var bloomMasked = bloomClass.updateMask(bloomClass.gt(0)).clip(cfg.geometry);
+
+  Map.addLayer(image.select('FAI').clip(cfg.geometry),  faiVis,  'FAI — Floating Algae Index', true);
+  Map.addLayer(image.select('NDCI').clip(cfg.geometry), ndciVis, 'NDCI — Chlorophyll', false);
+  Map.addLayer(bloomMasked,
+    {min: 0, max: 3, palette: ['0066CC','FFFF00','FF8C00','FF0000']},
+    'Bloom Classification', true);
+
+  addGaugeLayers(cfg);
+  addStationLayers(cfg);
+  addCityLayers(cfg);
+
+  if (STATE.severity !== 'NONE' && STATE.severity !== 'LOW') {
+    try { Map.centerObject(bloomMasked, cfg.zoom); }
+    catch(e) { Map.setCenter(cfg.center.lon, cfg.center.lat, cfg.zoom); }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 13 · RESULTS POPUP
+// Shows bloom metrics + gauge discharge context for the analysis date.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function showResultsPopup(cfg) {
+  if (STATE.activePopup) { Map.remove(STATE.activePopup); STATE.activePopup = null; }
+
+  var sv      = STATE.bloomStats || {};
+  var bloom   = STATE.bloomDetected;
+  var sev     = STATE.severity;
+  var COLORS  = {SEVERE:'#B71C1C', HIGH:'#E64A19', MODERATE:'#F57F17', LOW:'#558B2F', NONE:'#1B5E20'};
+  var hdrColor = bloom ? (COLORS[sev] || COLORS.SEVERE) : COLORS.NONE;
+
+  var popup = ui.Panel({
+    style: {position: 'top-center', width: '540px', padding: '0',
+            backgroundColor: 'white', border: '3px solid ' + hdrColor}
+  });
+
+  popup.add(ui.Label({
+    value: bloom ? '⚠️  BLOOM DETECTION REPORT' : '✅  MONITORING REPORT — NO BLOOM',
+    style: {fontSize: '16px', fontWeight: 'bold', color: 'white',
+            backgroundColor: hdrColor, padding: '14px', margin: '0',
+            textAlign: 'center', stretch: 'horizontal'}
+  }));
+  if (bloom) {
+    popup.add(ui.Label({
+      value: 'SEVERITY: ' + sev,
+      style: {fontSize: '14px', fontWeight: 'bold', color: 'white',
+              backgroundColor: COLORS[sev] || COLORS.SEVERE,
+              padding: '10px', margin: '0', textAlign: 'center', stretch: 'horizontal'}
+    }));
+  }
+
+  var body = ui.Panel({style: {padding: '14px', backgroundColor: 'white'}});
+
+  body.add(ui.Label({value: cfg.fullName, style: {fontSize: '15px', fontWeight: 'bold', margin: '0 0 2px 0'}}));
+  body.add(ui.Label({
+    value: 'Date: ' + (STATE.bloomDate || '—') + '  |  Sensor: ' + (STATE.bloomSensor || '—') +
+           '  |  Threshold: ' + STATE.analysisThreshold.toFixed(3),
+    style: {fontSize: '11px', color: '#555', margin: '0 0 10px 0'}
+  }));
+
+  function sectionHeader(txt, bg) {
+    return ui.Label({value: txt, style: {
+      fontSize: '12px', fontWeight: 'bold', color: '#0D47A1',
+      backgroundColor: bg || '#E3F2FD',
+      padding: '7px 10px', margin: '0 0 5px 0', stretch: 'horizontal'
+    }});
+  }
+  function metricRow(lbl, val) {
+    return ui.Label({value: lbl + val, style: {
+      fontSize: '12px', fontFamily: 'monospace',
+      backgroundColor: '#FAFAFA', padding: '3px 8px',
+      margin: '0 0 3px 0', stretch: 'horizontal'
+    }});
+  }
+
+  body.add(sectionHeader('BLOOM METRICS'));
+  body.add(metricRow('FAI mean:   ', (sv.FAI_mean  || 0).toFixed(4)));
+  body.add(metricRow('FAI max:    ', (sv.FAI_max   || 0).toFixed(4)));
+  body.add(metricRow('FAI min:    ', (sv.FAI_min   || 0).toFixed(4)));
+  body.add(metricRow('NDCI mean:  ', (sv.NDCI_mean || 0).toFixed(4)));
+  body.add(metricRow('NDCI max:   ', (sv.NDCI_max  || 0).toFixed(4)));
+
+  // ── Gauge discharge context for analysis date ─────────────────────────────
+  if (STATE.gaugeAsset && STATE.assetRiver === STATE.river && STATE.bloomDate) {
+    body.add(sectionHeader('DISCHARGE CONTEXT — ' + STATE.bloomDate, '#E0F7FA'));
+
+    var contextContainer = ui.Panel({style: {padding: '0'}});
+    body.add(contextContainer);
+    contextContainer.add(ui.Label({
+      value: '  Loading gauge readings for ' + STATE.bloomDate + '...',
+      style: {fontSize: '11px', color: '#888', fontStyle: 'italic'}
+    }));
+
+    STATE.gaugeAsset
+      .filter(ee.Filter.eq('date', STATE.bloomDate))
+      .sort('gauge_name')
+      .evaluate(function(fc) {
+        contextContainer.clear();
+        if (!fc || !fc.features || fc.features.length === 0) {
+          contextContainer.add(ui.Label({
+            value: '  No gauge readings in asset for ' + STATE.bloomDate + '.\n' +
+                   '  Ensure the uploaded date range covers the analysis date.',
+            style: {fontSize: '11px', color: '#888', whiteSpace: 'pre-wrap', fontStyle: 'italic'}
+          }));
+          return;
+        }
+
+        // Column header
+        contextContainer.add(ui.Label({
+          value: 'Gauge               Discharge    Stage',
+          style: {fontSize: '11px', fontFamily: 'monospace', fontWeight: 'bold',
+                  color: '#006064', backgroundColor: '#E0F7FA',
+                  padding: '3px 8px', margin: '0 0 2px 0', stretch: 'horizontal'}
+        }));
+
+        fc.features.forEach(function(f) {
+          var p = f.properties;
+          var q = p.discharge_cfs !== undefined
+            ? Math.round(p.discharge_cfs).toLocaleString() + ' cfs' : '—';
+          var s = p.stage_ft !== undefined
+            ? p.stage_ft.toFixed(2) + ' ft' : '—';
+          var namePad = (p.gauge_name + '                    ').slice(0, 19);
+          contextContainer.add(ui.Label({
+            value: namePad + '  ' + ('         ' + q).slice(-14) + '  ' + ('       ' + s).slice(-9),
+            style: {fontSize: '11px', fontFamily: 'monospace',
+                    backgroundColor: '#FAFAFA', padding: '2px 8px',
+                    margin: '0 0 2px 0', stretch: 'horizontal'}
+          }));
+        });
+
+        contextContainer.add(ui.Label({
+          value: fc.features.length + ' gauges  |  Source: USGS NWIS via GEE asset',
+          style: {fontSize: '10px', color: '#888', fontStyle: 'italic', margin: '3px 0 0 0'}
+        }));
+      });
+
+  } else {
+    // No asset — show quick NWIS links
+    body.add(sectionHeader('USGS GAUGES — ' + cfg.fullName, '#E0F7FA'));
+    body.add(ui.Label({
+      value: 'Click any cyan diamond 💧 on the map for real-time data.\n' +
+             'Load a gauge asset above for discharge context in this panel.',
+      style: {fontSize: '11px', color: '#444', whiteSpace: 'pre-wrap', margin: '0 0 4px 0'}
+    }));
+    cfg.gauges.slice(0, 3).forEach(function(g) {
+      body.add(ui.Label({
+        value: '💧 ' + g.name + ' (Site ' + g.id + ') →',
+        style: {fontSize: '12px', color: '#006064', margin: '2px 0'},
+        targetUrl: 'https://waterdata.usgs.gov/nwis/uv?site_no=' + g.id
+      }));
+    });
+    if (cfg.gauges.length > 3) {
+      body.add(ui.Label({
+        value: '+ ' + (cfg.gauges.length - 3) + ' more — click map markers',
+        style: {fontSize: '11px', color: '#888', fontStyle: 'italic', margin: '0 0 8px 0'}
+      }));
+    }
+  }
+
+  if (bloom) {
+    body.add(sectionHeader('RECOMMENDED ACTIONS', '#FFEBEE'));
+    ['① Check USGS gauge stage & flow for upstream bloom context',
+     '② Cross-reference ground monitoring data (ORSANCO or equivalent)',
+     '③ Alert downstream water treatment plant operators',
+     '④ Issue recreational advisories for affected reach',
+     '⑤ Export bloom polygons for GIS spatial analysis (see panel)'
+    ].forEach(function(a) {
+      body.add(ui.Label({value: a, style: {fontSize: '12px', color: '#7B1FA2', margin: '2px 0 2px 4px'}}));
+    });
+  } else {
+    body.add(ui.Label({
+      value: 'No significant bloom detected. Continue routine monitoring.',
+      style: {fontSize: '13px', color: '#1B5E20', backgroundColor: '#E8F5E9',
+              padding: '10px', margin: '8px 0'}
+    }));
+  }
+
+  body.add(ui.Button({
+    label: '✕ Close Report',
+    style: {stretch: 'horizontal', margin: '12px 0 0 0', fontSize: '12px',
+            backgroundColor: '#607D8B', color: 'white'},
+    onClick: function() { Map.remove(popup); STATE.activePopup = null; }
+  }));
+
+  popup.add(body);
+  Map.add(popup);
+  STATE.activePopup = popup;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 14 · EXPORT FUNCTIONS
+// ─────────────────────────────────────────────────────────────────────────────
+
+var DRIVE_FOLDER = 'HAB_Monitor_Exports';
+
+function exportForQGIS() {
+  if (!STATE.bloomImage || !STATE.bloomStats) {
+    setStatus('⚠️ Run analysis first before exporting.', 'warn');
+    return;
+  }
+  var cfg = RC[STATE.river];
+  var tag = STATE.river + '_' + (STATE.bloomDate || 'nodate').replace(/-/g, '');
+
+  var bloomPolygons = STATE.bloomImage.select('FAI')
+    .gt(STATE.analysisThreshold)
+    .updateMask(STATE.waterMask).selfMask()
+    .reduceToVectors({
+      geometry: cfg.geometry, scale: cfg.scale,
+      geometryType: 'polygon', eightConnected: false,
+      maxPixels: 1e8, bestEffort: true, labelProperty: 'bloom'
+    })
+    .map(function(f) {
+      return f.set({river: cfg.fullName, analysis_date: STATE.bloomDate,
+                    sensor: STATE.bloomSensor, severity: STATE.severity,
+                    fai_threshold: STATE.analysisThreshold,
+                    fai_mean: STATE.bloomStats.FAI_mean || 0,
+                    fai_max: STATE.bloomStats.FAI_max  || 0,
+                    layer_type: 'bloom_polygon'});
+    });
+  Export.table.toDrive({collection: bloomPolygons, description: tag + '_Bloom_Polygons',
+                         folder: DRIVE_FOLDER, fileFormat: 'GeoJSON'});
+
+  var gaugeFC = ee.FeatureCollection(cfg.gauges.map(function(g) {
+    return ee.Feature(ee.Geometry.Point([g.lon, g.lat]), {
+      name: g.name, usgs_site_id: g.id, river: cfg.fullName,
+      nwis_url: 'https://waterdata.usgs.gov/nwis/uv?site_no=' + g.id,
+      layer_type: 'usgs_gauge'
+    });
+  }));
+  Export.table.toDrive({collection: gaugeFC, description: tag + '_USGS_Gauges',
+                         folder: DRIVE_FOLDER, fileFormat: 'GeoJSON'});
+
+  var stationFC = ee.FeatureCollection(cfg.stations.map(function(s) {
+    return ee.Feature(ee.Geometry.Point([s.lon, s.lat]),
+      {name: s.name, river: cfg.fullName, layer_type: 'monitoring_station'});
+  }));
+  Export.table.toDrive({collection: stationFC, description: tag + '_Monitoring_Stations',
+                         folder: DRIVE_FOLDER, fileFormat: 'GeoJSON'});
+
+  Export.table.toDrive({
+    collection: ee.FeatureCollection([ee.Feature(cfg.geometry, {
+      river: cfg.fullName, length_miles: cfg.length, states: cfg.states,
+      analysis_date: STATE.bloomDate, layer_type: 'river_extent'
+    })]),
+    description: tag + '_River_Extent', folder: DRIVE_FOLDER, fileFormat: 'GeoJSON'
+  });
+
+  setStatus('✅ 4 QGIS tasks queued — Tasks tab → Run each.', 'ok');
+}
+
+function exportCSV() {
+  if (!STATE.bloomStats) {
+    setStatus('⚠️ Run analysis first before exporting.', 'warn');
+    return;
+  }
+  var cfg = RC[STATE.river];
+  var sv  = STATE.bloomStats;
+  var tag = STATE.river + '_' + (STATE.bloomDate || 'nodate').replace(/-/g, '');
+
+  var rows = ee.FeatureCollection(cfg.gauges.map(function(g) {
+    return ee.Feature(null, {
+      river: cfg.fullName, analysis_date: STATE.bloomDate || '',
+      sensor: STATE.bloomSensor || '', gauge_name: g.name,
+      usgs_site_id: g.id, gauge_lon: g.lon, gauge_lat: g.lat,
+      fai_mean: sv.FAI_mean || 0, fai_max: sv.FAI_max || 0, fai_min: sv.FAI_min || 0,
+      ndci_mean: sv.NDCI_mean || 0, ndci_max: sv.NDCI_max || 0,
+      fai_threshold: STATE.analysisThreshold,
+      bloom_detected: STATE.bloomDetected ? 'YES' : 'NO',
+      severity: STATE.severity, river_length_mi: cfg.length, states: cfg.states,
+      nwis_url: 'https://waterdata.usgs.gov/nwis/uv?site_no=' + g.id
+    });
+  }));
+
+  Export.table.toDrive({collection: rows, description: tag + '_HAB_Report',
+                         folder: DRIVE_FOLDER, fileFormat: 'CSV'});
+  setStatus('✅ CSV task queued — Tasks tab → Run "' + tag + '_HAB_Report".', 'ok');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 15 · LEGEND
+// ─────────────────────────────────────────────────────────────────────────────
+
+var legendAdded = false;
+
+function addLegend() {
+  if (legendAdded) return;
+  legendAdded = true;
+
+  var legend = ui.Panel({
+    style: {position: 'bottom-right', padding: '10px',
+            backgroundColor: 'rgba(255,255,255,0.96)', border: '2px solid #1565C0'}
+  });
+
+  legend.add(ui.Label({value: 'Bloom Severity', style: {fontWeight: 'bold', fontSize: '13px', color: '#0D47A1', margin: '0 0 5px 0'}}));
+
+  function colorRow(hex, lbl) {
+    return ui.Panel([
+      ui.Label({style: {backgroundColor: '#' + hex, padding: '8px 14px', margin: '0 6px 4px 0'}}),
+      ui.Label({value: lbl, style: {fontSize: '11px', margin: '0 0 4px 0'}})
+    ], ui.Panel.Layout.Flow('horizontal'));
+  }
+  legend.add(colorRow('0066CC', 'Water / Background'));
+  legend.add(colorRow('FFFF00', 'Low    (FAI > 0.010)'));
+  legend.add(colorRow('FF8C00', 'High   (FAI > 0.015)'));
+  legend.add(colorRow('FF0000', 'Severe (FAI > 0.025)'));
+
+  legend.add(ui.Label({value: '─────────────────', style: {fontSize: '9px', color: '#ccc', margin: '3px 0'}}));
+  legend.add(ui.Label({value: 'Map Markers', style: {fontWeight: 'bold', fontSize: '13px', color: '#0D47A1', margin: '0 0 4px 0'}}));
+
+  function dotRow(color, lbl) {
+    return ui.Panel([
+      ui.Label({value: '◆', style: {color: color, fontSize: '16px', margin: '0 5px 0 0'}}),
+      ui.Label({value: lbl, style: {fontSize: '11px'}})
+    ], ui.Panel.Layout.Flow('horizontal'));
+  }
+  legend.add(dotRow('#00BCD4', 'USGS Gauge (click → values)'));
+  legend.add(ui.Panel([
+    ui.Label({value: '●', style: {color: 'white', fontSize: '16px', margin: '0 5px 0 0',
+              backgroundColor: '#546E7A'}}),
+    ui.Label({value: 'Monitoring Station', style: {fontSize: '11px'}})
+  ], ui.Panel.Layout.Flow('horizontal')));
+  legend.add(dotRow('#FF1744', 'Major City'));
+  legend.add(dotRow('#FF6D00', 'Medium City'));
+
+  legend.add(ui.Label({
+    value: '\nKaiser & Qu (2024)\nRemote Sensing, GMU',
+    style: {fontSize: '10px', color: '#888', fontStyle: 'italic',
+            margin: '8px 0 0 0', textAlign: 'center'}
+  }));
+  Map.add(legend);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 16 · INITIALIZATION
+// ─────────────────────────────────────────────────────────────────────────────
+
+print('══════════════════════════════════════════════════════════════════════');
+print('MULTI-RIVER HAB MONITOR v2.2  |  ' + new Date().toISOString().split('T')[0]);
+print('Kaiser & Qu (2024) — Remote Sensing, George Mason University');
+print('══════════════════════════════════════════════════════════════════════');
+print('');
+print('Active GEE project:  ' + GEE_PROJECT);
+print('Asset base path:     ' + DEFAULT_ASSET_BASE);
+print('');
+print('USGS GAUGE ASSET — Auto-loads on startup and on river switch.');
+print('');
+print('  To populate the asset, run the Colab notebook with matching project:');
+print('    hab_monitor_simplified.ipynb  →  CONFIG[\"gee_project\"] = "' + GEE_PROJECT + '"');
+print('');
+print('  If no asset exists yet, gauge popups fall back to USGS NWIS links.');
+print('  Edit GEE_PROJECT at the top of this script to use a different project.');
+print('══════════════════════════════════════════════════════════════════════');
+
+switchRiver('Ohio');
